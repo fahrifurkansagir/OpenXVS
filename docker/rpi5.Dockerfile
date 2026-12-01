@@ -36,6 +36,8 @@ WORKDIR /build
 COPY xvs-core/ /build/xvs-core/
 COPY xvs-active-range/ /build/xvs-active-range/
 COPY xvs-multiship-coord/ /build/xvs-multiship-coord/
+COPY xvs-mavlink/ /build/xvs-mavlink/
+COPY xvs-gnc/ /build/xvs-gnc/
 COPY docker/edge-infer/ /build/docker/edge-infer/
 
 # REL1 path-leak prevention + compile-time NON_FLIGHT_SIM_ONLY=1

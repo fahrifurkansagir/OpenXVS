@@ -6,7 +6,7 @@ version = "1.1.1"
 edition = "2021"
 rust-version = "1.92"
 license = "Apache-2.0 OR MIT"
-description = "OpenXVS headless Pure-Rust ort (load-dynamic) + xvs-active-range + xvs-rta-core + xvs-multiship-coord ARM64/x86_64 edge evaluation runner (NON_FLIGHT_SIM_ONLY)"
+description = "OpenXVS headless Pure-Rust ort (load-dynamic) + xvs-active-range + xvs-rta-core + xvs-multiship-coord + xvs-mavlink + xvs-gnc ARM64/x86_64 edge evaluation runner (NON_FLIGHT_SIM_ONLY)"
 publish = false
 
 [features]
@@ -30,3 +30,5 @@ xvs-active-range = { path = "../../xvs-active-range", features = ["std"] }
 xvs-math-core = { path = "../../xvs-core/crates/xvs-math-core" }
 xvs-rta-core = { path = "../../xvs-core/crates/xvs-rta-core" }
 xvs-multiship-coord = { path = "../../xvs-multiship-coord" }
+xvs-mavlink = { path = "../../xvs-mavlink" }
+xvs-gnc = { path = "../../xvs-gnc" }

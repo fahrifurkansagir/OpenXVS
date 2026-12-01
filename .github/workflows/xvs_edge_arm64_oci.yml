@@ -25,10 +25,14 @@ on:
     branches: [main]
     paths:
       - "docker/**"
+      - "xvs-mavlink/**"
+      - "xvs-gnc/**"
       - ".github/workflows/xvs_edge_arm64_oci.yml"
   pull_request:
     paths:
       - "docker/**"
+      - "xvs-mavlink/**"
+      - "xvs-gnc/**"
       - ".github/workflows/xvs_edge_arm64_oci.yml"
 
 permissions:
@@ -54,6 +58,10 @@ jobs:
           grep -q 'NON_FLIGHT_SIM_ONLY=1' docker/rpi5.Dockerfile
           grep -q 'NON_FLIGHT_SIM_ONLY=1' docker/orin_nano_super_jp62.Dockerfile
           grep -q 'xvs-multiship-coord' docker/orin_nano_super_jp62.Dockerfile
+          grep -q 'xvs-mavlink' docker/rpi5.Dockerfile
+          grep -q 'xvs-gnc' docker/rpi5.Dockerfile
+          grep -q 'xvs-mavlink' docker/orin_nano_super_jp62.Dockerfile
+          grep -q 'xvs-gnc' docker/orin_nano_super_jp62.Dockerfile
           grep -q 'TensorRT SLA' docker/orin_nx_jp62.Dockerfile
           grep -q 'TensorRT SLA' docker/orin_nano_super_jp62.Dockerfile
           grep -q 'TensorRT SLA' docker/orin_nx_jp72.Dockerfile
@@ -92,13 +100,15 @@ jobs:
           push: false
           tags: openxvs-edge-rpi5:eval-distroless-arm64
 
-      - name: Smoke-test native ARM64 container self-check (NON_FLIGHT_SIM_ONLY=1)
+      - name: Smoke-test native ARM64 container self-check and --mavlink-selftest (NON_FLIGHT_SIM_ONLY=1)
         run: |
           docker run --rm --read-only openxvs-edge-rpi5:eval-arm64 | tee /tmp/rpi5_selfcheck.json
           grep -q '"non_flight_sim_only": true' /tmp/rpi5_selfcheck.json
           grep -q '"actuator_authority": false' /tmp/rpi5_selfcheck.json
           grep -q '"ort_dylib_loaded": true' /tmp/rpi5_selfcheck.json
           grep -q '"active_range_wire_crc_ok": true' /tmp/rpi5_selfcheck.json
+          docker run --rm --read-only openxvs-edge-rpi5:eval-arm64 --mavlink-selftest | tee /tmp/rpi5_mavlink_selftest.json
+          grep -q '"status": "PASS"' /tmp/rpi5_mavlink_selftest.json
 
       - name: Generate SPDX 2.3 JSON SBOM via Syft and enforce Zero-GPL gate
         uses: anchore/sbom-action@v0

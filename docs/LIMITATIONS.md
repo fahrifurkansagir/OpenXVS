@@ -1,6 +1,6 @@
-# OpenXVS Known Limitations & Engineering Boundaries (`v1.1.2`)
+# OpenXVS Known Limitations & Engineering Boundaries (`v1.1.3`)
 
-**Non-Flight Research & Simulation Scope:** OpenXVS `v1.1.2` is an offline verification, perception research, and software-in-the-loop (SIL) engineering suite (`NON_FLIGHT_SIM_ONLY=1`, `ACTUATOR_AUTHORITY=false`). It is **not certified** by the FAA, EASA, or any civil aviation authority and must never be coupled to live flight-control actuators.
+**Non-Flight Research & Simulation Scope:** OpenXVS `v1.1.3` is an offline verification, perception research, and software-in-the-loop (SIL) engineering suite (`NON_FLIGHT_SIM_ONLY=1`, `ACTUATOR_AUTHORITY=false`). It is **not certified** by the FAA, EASA, or any civil aviation authority and must never be coupled to live flight-control actuators.
 
 This document records current perception boundaries and physical hardware domains that remain unverified on desktop and SIL hosts.
 
@@ -33,7 +33,7 @@ Desktop simulation, recorded footage, QEMU ISA emulation, and UDP `ArduPlane 4.7
 2. **Physical Safety Microcontroller HIL (`Cortex-M7` / `STM32H7`):** QEMU `mps2-an500` proves bare-metal ARMv7E-M machine-code semantics, `0 B` heap/static RAM, and invariant logic, but does **not** verify physical silicon worst-case execution time (WCET), interrupt/DMA jitter on CAN-FD or UART links, hardware windowed watchdog (WWDT) brownout holdup, or `RTCA DO-160G` EMI/EMC and vibration endurance.
 3. **Physical EO / LWIR Optics, Synchronization & Airframe Vibration:** Co-mounted EO/LWIR thermal-mechanical boresight drift across `-20 C` to `+50 C`, passive athermalized lens calibration, `< 1 ms` hardware global-shutter `FSYNC` camera-to-IMU synchronization, `50–120 Hz` propeller vibration isolation, hydrophobic/heated optics, and raw 14-bit radiometric microbolometer hardware FFC status flags require physical pod bench and shaker-table testing.
 4. **Live RF GNSS Spoofing & Airborne RF Links:** Simulator glitch injection (`SIM_GPS1_GLTCH`) validates filter dynamics and alert latency, not physical L1/L2/L5 baseband correlation, C/N0 and AGC anomalies, gradual code-phase pull-off in an RF chamber, or airframe-shadowed half-duplex RF packet dropouts (`> 500 ms`).
-5. **PX4 Physical Flight-Controller HIL:** `src/xvs/v2/studio_bridge/px4_mavlink.py` is verified via wire-codec, CRC_EXTRA, frame-guard, and UDP loopback tests; closed-loop live PX4-Autopilot EKF2 flight-controller HIL remains pending target bench testing.
+5. **PX4 Physical Flight-Controller HIL:** `xvs-mavlink` (`#102`/`#331`) and `src/xvs/v2/studio_bridge/px4_mavlink.py` are verified via byte-exact wire-codec, CRC_EXTRA, frame-guard, and UDP loopback tests; closed-loop live PX4-Autopilot EKF2 flight-controller HIL remains pending target bench testing.
 6. **Airworthiness Certification & Open-Air Flight Test:** Formal `RTCA DO-178C` software assurance, `DO-254` complex electronic hardware assurance, `DO-330` compiler/toolchain qualification, certified `ARINC 653` partitioning, airframe-level `SAE ARP4754B` safety assessments, independent human DER/CVE review, and open-air flight testing remain outside this release's scope.
 
 ---

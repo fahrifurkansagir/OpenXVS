@@ -1,0 +1,32 @@
+[workspace]
+
+[package]
+name = "xvs-mavlink"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+description = "OpenXVS v1.1.3 standalone zero-GPL no_std MAVLink 2.0 wire codec (ArduPilot + PX4 #102/#331) with SHA-256 signing, #84 hard ban, and loopback UDP transport"
+publish = false
+
+[lib]
+name = "xvs_mavlink"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xvs-mavlink-cli"
+path = "src/bin/xvs_mavlink_cli.rs"
+required-features = ["std"]
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
+
+[profile.dev]
+overflow-checks = true
+
+[profile.release]
+overflow-checks = true
+lto = true
+codegen-units = 1

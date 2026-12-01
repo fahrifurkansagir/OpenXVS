@@ -262,7 +262,9 @@ dependencies = [
  "serde_json",
  "sha2",
  "xvs-active-range",
+ "xvs-gnc",
  "xvs-math-core",
+ "xvs-mavlink",
  "xvs-multiship-coord",
  "xvs-rta-core",
 ]
@@ -478,12 +480,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "xvs-gnc"
+version = "1.1.3"
+dependencies = [
+ "libm",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "xvs-math-core"
 version = "0.1.0"
 dependencies = [
  "libm",
  "xvs-rta-core",
 ]
+
+[[package]]
+name = "xvs-mavlink"
+version = "0.1.0"
 
 [[package]]
 name = "xvs-multiship-coord"

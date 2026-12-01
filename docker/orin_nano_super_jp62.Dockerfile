@@ -43,6 +43,8 @@ WORKDIR /build
 COPY xvs-core/ /build/xvs-core/
 COPY xvs-active-range/ /build/xvs-active-range/
 COPY xvs-multiship-coord/ /build/xvs-multiship-coord/
+COPY xvs-mavlink/ /build/xvs-mavlink/
+COPY xvs-gnc/ /build/xvs-gnc/
 COPY docker/edge-infer/ /build/docker/edge-infer/
 
 ENV CARGO_INCREMENTAL=0 \

@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod eval_frames;
+pub mod mavlink_gnc;
 pub mod nav_integrity;
 
 use std::io::Read;
@@ -215,7 +216,7 @@ pub fn resolve_land_input_hw(sess: &Session) -> (usize, usize) {
 }
 
 /// Inspect XVS-D2 ONNX session input shapes dynamically:
-/// `x_t` `[1, 6, H, W]` (`256x256` OR `640x640` high-res) and `h_prev_warped` `[1, C, H/4, W/4]`.
+/// `x_t` `[1, 6, H, W]` (`256x256` OR `640x640` extended) and `h_prev_warped` `[1, C, H/4, W/4]`.
 pub fn resolve_d2_input_shapes(sess: &Session) -> (usize, usize, usize, usize, usize) {
     let mut in_h = D2_CROP_SIZE;
     let mut in_w = D2_CROP_SIZE;
@@ -2739,7 +2740,7 @@ fn run_self_check_with_model_dir(model_dir: &Path, explicit_model_dir: bool) -> 
     if let Ok(env) = acquire_edge_ort_env() {
         ort_loaded = true;
 
-        // 3.1 XVS-D2 (SHA-256 pinned fail-closed, dynamic 256x256 / 640x640 high-res input shape, 1T pinned)
+        // 3.1 XVS-D2 (SHA-256 pinned fail-closed, dynamic 256x256 / 640x640 extended input shape, 1T pinned)
         if let Some(d2_path) = find_model_path(
             model_dir,
             explicit_model_dir,
@@ -2966,7 +2967,7 @@ fn run_self_check_with_model_dir(model_dir: &Path, explicit_model_dir: bool) -> 
             });
         }
 
-        // 3.3 XVS-Land v1.1.2 + StudentTCalibrator (6-output promoted + optional 7th output runway_present_logit, 1T pinned)
+        // 3.3 XVS-Land + StudentTCalibrator (6-output promoted + optional 7th output runway_present_logit, 1T pinned)
         if let Some(land_path) = find_model_path(
             model_dir,
             explicit_model_dir,
@@ -5184,6 +5185,8 @@ pub fn cli_help_text() -> String {
            openxvs-edge-infer --soak [--seconds <N>] [--hz <F>] [--require-models] [--model-dir <DIR>]\n\
            openxvs-edge-infer --replay <SHADOW.NDJSON>\n\
            openxvs-edge-infer --parity-eval <TRACE.JSON | ->\n\
+           openxvs-edge-infer --mavlink-selftest\n\
+           openxvs-edge-infer --sil-smoke <PORT> [--timeout-secs <N>] [--mode auto|listen|connect]\n\
            openxvs-edge-infer --help | -h | --version | -V\n\n\
          EVAL-FRAMES OPTIONS:\n\
            --eval-frames <DIR>       Directory of sorted .png/.jpg/.jpeg images to evaluate offline\n\
@@ -5218,6 +5221,12 @@ enum CliCommand {
     },
     ParityEval {
         path_arg: String,
+    },
+    MavlinkSelftest,
+    SilSmoke {
+        port: u16,
+        timeout_secs: u64,
+        mode: mavlink_gnc::SilSmokeMode,
     },
     EvalFrames(eval_frames::EvalFramesConfig),
 }
@@ -5486,9 +5495,93 @@ fn parse_cli_command(args: &[String]) -> Result<CliCommand, CliParseError> {
                 path_arg: args[1].clone(),
             })
         }
+        "--mavlink-selftest" => {
+            if args.len() != 1 {
+                return Err(CliParseError::General {
+                    message: format!(
+                        "Unexpected argument '{}' for --mavlink-selftest (takes no extra arguments)",
+                        args[1]
+                    ),
+                    exit_code: 2,
+                });
+            }
+            Ok(CliCommand::MavlinkSelftest)
+        }
+        "--sil-smoke" => {
+            let port_str = require_flag_value(args, 0, "--sil-smoke").map_err(|m| {
+                CliParseError::General {
+                    message: m,
+                    exit_code: 2,
+                }
+            })?;
+            let port: u16 = match port_str.trim().parse::<u16>() {
+                Ok(p) if p >= 1024 => p,
+                _ => {
+                    return Err(CliParseError::General {
+                        message: format!(
+                            "Invalid --sil-smoke UDP port '{port_str}' (expected 1024..=65535 on 127.0.0.1)"
+                        ),
+                        exit_code: 2,
+                    });
+                }
+            };
+            let mut timeout_secs: u64 = 15;
+            let mut mode = mavlink_gnc::SilSmokeMode::Auto;
+            let mut i = 2usize;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--timeout-secs" => {
+                        let v = require_flag_value(args, i, "--timeout-secs").map_err(|m| {
+                            CliParseError::General {
+                                message: m,
+                                exit_code: 2,
+                            }
+                        })?;
+                        match v.trim().parse::<u64>() {
+                            Ok(n) if (1..=300).contains(&n) => timeout_secs = n,
+                            _ => {
+                                return Err(CliParseError::General {
+                                    message: format!(
+                                        "Invalid --timeout-secs '{v}' (expected integer 1..=300)"
+                                    ),
+                                    exit_code: 2,
+                                });
+                            }
+                        }
+                        i += 2;
+                    }
+                    "--mode" => {
+                        let v = require_flag_value(args, i, "--mode").map_err(|m| {
+                            CliParseError::General {
+                                message: m,
+                                exit_code: 2,
+                            }
+                        })?;
+                        mode = mavlink_gnc::SilSmokeMode::parse(v).map_err(|m| {
+                            CliParseError::General {
+                                message: m,
+                                exit_code: 2,
+                            }
+                        })?;
+                        i += 2;
+                    }
+                    other => {
+                        return Err(CliParseError::General {
+                            message: format!("Unknown --sil-smoke argument: {other}"),
+                            exit_code: 2,
+                        });
+                    }
+                }
+            }
+            Ok(CliCommand::SilSmoke {
+                port,
+                timeout_secs,
+                mode,
+            })
+        }
         other => Err(CliParseError::General {
             message: format!(
-                "Unknown CLI flag '{other}'. Run with --help for usage. Supported modes: --self-check, --eval-frames, --soak, --replay, --parity-eval"
+                "Unknown CLI flag '{other}'. Run with --help for usage. Supported modes: --self-check, --eval-frames, --soak, --replay, --parity-eval, --mavlink-selftest, --sil-smoke"
             ),
             exit_code: 2,
         }),
@@ -5649,6 +5742,47 @@ fn main() {
                 std::process::exit(2);
             }
         },
+        CliCommand::MavlinkSelftest => {
+            eprintln!("[OPENXVS-EDGE v{EDGE_INFER_VERSION}] {NON_FLIGHT_WATERMARK}");
+            eprintln!(
+                "[OPENXVS-EDGE] NON_FLIGHT_SIM_ONLY={NON_FLIGHT_SIM_ONLY} ACTUATOR_AUTHORITY={ACTUATOR_AUTHORITY}"
+            );
+            let rep = mavlink_gnc::run_mavlink_selftest();
+            let ok = rep.pass && rep.status == "PASS";
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rep).expect("serialize mavlink-selftest report")
+            );
+            if !ok {
+                std::process::exit(1);
+            }
+        }
+        CliCommand::SilSmoke {
+            port,
+            timeout_secs,
+            mode,
+        } => {
+            eprintln!("[OPENXVS-EDGE v{EDGE_INFER_VERSION}] {NON_FLIGHT_WATERMARK}");
+            eprintln!(
+                "[OPENXVS-EDGE] NON_FLIGHT_SIM_ONLY={NON_FLIGHT_SIM_ONLY} ACTUATOR_AUTHORITY={ACTUATOR_AUTHORITY} LOOPBACK_ONLY=true"
+            );
+            match mavlink_gnc::run_sil_smoke(port, timeout_secs, mode) {
+                Ok(rep) => {
+                    let ok = rep.pass && rep.status == "PASS";
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&rep).expect("serialize sil-smoke report")
+                    );
+                    if !ok {
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[OPENXVS-EDGE SIL-SMOKE ERROR] {e}");
+                    std::process::exit(2);
+                }
+            }
+        }
     }
 }
 
@@ -6355,6 +6489,17 @@ mod tests {
             s(&["--replay"]),
             s(&["--replay", "a.ndjson", "extra.ndjson"]),
             s(&["--parity-eval"]),
+            s(&["--mavlink-selftest", "unexpected"]),
+            s(&["--sil-smoke"]),
+            s(&["--sil-smoke", "80"]),
+            s(&["--sil-smoke", "0"]),
+            s(&["--sil-smoke", "99999"]),
+            s(&["--sil-smoke", "abc"]),
+            s(&["--sil-smoke", "14550", "--timeout-secs"]),
+            s(&["--sil-smoke", "14550", "--timeout-secs", "0"]),
+            s(&["--sil-smoke", "14550", "--timeout-secs", "999"]),
+            s(&["--sil-smoke", "14550", "--mode", "bogus"]),
+            s(&["--sil-smoke", "14550", "--unknown"]),
             s(&["--unknown-top-level"]),
         ] {
             assert!(
@@ -6362,5 +6507,202 @@ mod tests {
                 "Expected CLI parse error for {bad_args:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_edge_mavlink_selftest_and_sil_smoke_cli_parsing() {
+        let help = cli_help_text();
+        assert!(help.contains("--mavlink-selftest"));
+        assert!(help.contains("--sil-smoke <PORT>"));
+
+        let s = |vals: &[&str]| vals.iter().map(|v| (*v).to_string()).collect::<Vec<_>>();
+
+        assert!(matches!(
+            parse_cli_command(&s(&["--mavlink-selftest"])),
+            Ok(CliCommand::MavlinkSelftest)
+        ));
+
+        match parse_cli_command(&s(&["--sil-smoke", "14550"])) {
+            Ok(CliCommand::SilSmoke {
+                port,
+                timeout_secs,
+                mode,
+            }) => {
+                assert_eq!(port, 14550);
+                assert_eq!(timeout_secs, 15);
+                assert_eq!(mode, mavlink_gnc::SilSmokeMode::Auto);
+            }
+            other => panic!("Expected SilSmoke command, got {other:?}"),
+        }
+
+        match parse_cli_command(&s(&[
+            "--sil-smoke",
+            "14570",
+            "--timeout-secs",
+            "8",
+            "--mode",
+            "listen",
+        ])) {
+            Ok(CliCommand::SilSmoke {
+                port,
+                timeout_secs,
+                mode,
+            }) => {
+                assert_eq!(port, 14570);
+                assert_eq!(timeout_secs, 8);
+                assert_eq!(mode, mavlink_gnc::SilSmokeMode::Listen);
+            }
+            other => panic!("Expected SilSmoke listen command, got {other:?}"),
+        }
+
+        let rep = mavlink_gnc::run_mavlink_selftest();
+        assert_eq!(rep.status, "PASS");
+        assert!(rep.pass);
+        assert!(rep.non_flight_sim_only);
+        assert!(!rep.actuator_authority);
+        assert!(rep.xvs_mavlink.pass);
+        assert_eq!(rep.xvs_mavlink.frames_checked, 6);
+        assert_eq!(rep.xvs_mavlink.unsigned_verified, 6);
+        assert_eq!(rep.xvs_mavlink.signed_verified, 6);
+        assert!(rep.xvs_mavlink.msg84_encode_banned_err);
+        assert!(rep.xvs_mavlink.msg84_decode_banned_err);
+        assert!(rep.xvs_mavlink.enu_rejected_err);
+        assert!(rep.xvs_mavlink.non_flight_sim_only_lockout_err);
+        assert!(rep.xvs_mavlink.non_loopback_rejected_err);
+        assert!(rep.xvs_gnc.pass);
+        assert!(rep.xvs_gnc.datum_alignment_ok);
+        assert!(rep.xvs_gnc.datum_mismatch_inhibited_ok);
+        assert!(rep.xvs_gnc.baro_thermal_drift_ok);
+        assert!(rep.xvs_gnc.baro_spoof_freeze_ok);
+        assert!(rep.xvs_gnc.lever_arm_delay_ok);
+        assert!(rep.xvs_gnc.rectify_oblique_homography_ok);
+        assert!(rep.xvs_gnc.rectify_behind_camera_rejected_ok);
+        assert!(rep.xvs_gnc.pnpl_4dof_ok);
+        assert!(rep.xvs_gnc.pnpl_pos_err_m < 1e-3);
+        assert!(rep.xvs_gnc.approach_ekf_5hz_ok);
+        assert!(rep.xvs_gnc.horizon_tiling_ok);
+        assert_eq!(rep.xvs_gnc.horizon_edge_pixels_dropped, 0);
+    }
+
+    #[test]
+    fn test_edge_sil_smoke_loopback_roundtrip_and_ack_42007() {
+        use std::net::UdpSocket;
+        use xvs_mavlink::{
+            Attitude, CommandAck, GlobalPositionInt, Heartbeat, MavlinkMessage, SafetyPolicy,
+            UdpMavlinkBridge, VfrHud, MAV_CMD_SET_EKF_SOURCE_SET,
+        };
+
+        // Bind a mock SITL UDP peer on an ephemeral 127.0.0.1 port
+        let probe = UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral port");
+        let sitl_port = probe.local_addr().expect("local addr").port();
+        drop(probe);
+
+        let mut sitl = UdpMavlinkBridge::bind_loopback(
+            sitl_port,
+            None,
+            SafetyPolicy::local_bench_loopback(),
+        )
+        .expect("bind mock SITL");
+        sitl.set_read_timeout(Some(Duration::from_millis(50)))
+            .expect("timeout");
+
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            let mut sent_telemetry = false;
+            let mut acked_42007 = false;
+            while Instant::now() < deadline && !(sent_telemetry && acked_42007) {
+                if let Ok(Some(batch)) = sitl.recv_batch() {
+                    if sitl.remote_addr().is_none() {
+                        let _ = sitl.set_remote_addr(batch.peer);
+                    }
+                    if !sent_telemetry {
+                        let _ = sitl.send_message(
+                            &MavlinkMessage::Heartbeat(Heartbeat {
+                                custom_mode: 15,
+                                mav_type: 1,
+                                autopilot: 3,
+                                base_mode: 0x81,
+                                system_status: 4,
+                                mavlink_version: 3,
+                            }),
+                            1,
+                        );
+                        let _ = sitl.send_message(
+                            &MavlinkMessage::Attitude(Attitude {
+                                time_boot_ms: 1000,
+                                roll: 0.02,
+                                pitch: -0.01,
+                                yaw: 5.19,
+                                rollspeed: 0.0,
+                                pitchspeed: 0.0,
+                                yawspeed: 0.0,
+                            }),
+                            2,
+                        );
+                        let _ = sitl.send_message(
+                            &MavlinkMessage::GlobalPositionInt(GlobalPositionInt {
+                                time_boot_ms: 1000,
+                                lat_e7: 376_117_200,
+                                lon_e7: -1_223_583_670,
+                                alt_mm: 184_000,
+                                relative_alt_mm: 180_000,
+                                vx_cms: 1200,
+                                vy_cms: -2100,
+                                vz_cms: 0,
+                                hdg_cdeg: 29_770,
+                            }),
+                            3,
+                        );
+                        let _ = sitl.send_message(
+                            &MavlinkMessage::VfrHud(VfrHud {
+                                airspeed: 24.0,
+                                groundspeed: 24.2,
+                                heading: 298,
+                                throttle: 65,
+                                alt: 180.0,
+                                climb: 0.0,
+                            }),
+                            4,
+                        );
+                        sent_telemetry = true;
+                    }
+                    for frame in batch.frames {
+                        if let MavlinkMessage::CommandLong(cmd) = frame.message {
+                            if cmd.command == MAV_CMD_SET_EKF_SOURCE_SET {
+                                let _ = sitl.send_message(
+                                    &MavlinkMessage::CommandAck(CommandAck {
+                                        command: MAV_CMD_SET_EKF_SOURCE_SET,
+                                        result: 0,
+                                        progress: 100,
+                                        result_param2: 0,
+                                        target_system: 255,
+                                        target_component: 191,
+                                    }),
+                                    5,
+                                );
+                                acked_42007 = true;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        let rep = mavlink_gnc::run_sil_smoke(sitl_port, 4, mavlink_gnc::SilSmokeMode::Connect)
+            .expect("sil-smoke loopback must succeed");
+        server.join().expect("mock SITL thread join");
+
+        assert_eq!(rep.status, "PASS");
+        assert!(rep.pass);
+        assert!(rep.loopback_only_guard);
+        assert!(rep.counts.heartbeat_0 >= 1);
+        assert!(rep.counts.attitude_30 >= 1);
+        assert!(rep.counts.global_position_int_33 >= 1);
+        assert!(rep.counts.vfr_hud_74 >= 1);
+        assert!(rep.counts.ekf3_42007_tx >= 1);
+        assert!(rep.ekf3_42007_ack.accepted);
+        assert_eq!(rep.ekf3_42007_ack.result, Some(0));
+        assert_eq!(rep.counts.msg84_seen, 0);
+        assert_eq!(rep.counts.decode_errors, 0);
     }
 }

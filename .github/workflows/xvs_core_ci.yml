@@ -1,4 +1,4 @@
-name: OpenXVS Full-Stack CI (5-Crate 26/26 Kani, Edge-Infer Rust, Studio & Pytest)
+name: OpenXVS Full-Stack CI (7-Crate 26/26 Kani, xvs-mavlink & xvs-gnc, Edge-Infer Rust, Studio & Pytest)
 
 on:
   workflow_dispatch:
@@ -10,6 +10,8 @@ on:
       - "xvs-odd-vlm/**"
       - "xvs-os-hal/**"
       - "xvs-multiship-coord/**"
+      - "xvs-mavlink/**"
+      - "xvs-gnc/**"
       - "docker/edge-infer/**"
       - "apps/studio/**"
       - "assurance/**"
@@ -29,6 +31,8 @@ on:
       - "xvs-odd-vlm/**"
       - "xvs-os-hal/**"
       - "xvs-multiship-coord/**"
+      - "xvs-mavlink/**"
+      - "xvs-gnc/**"
       - "docker/edge-infer/**"
       - "apps/studio/**"
       - "assurance/**"
@@ -47,7 +51,7 @@ permissions:
 
 jobs:
   rust-core-and-kani:
-    name: 5-Crate Bare-Metal Rust, 26/26 Kani Proofs, FFI/WASM & Full Pytest
+    name: 7-Crate Bare-Metal Rust (incl. xvs-mavlink & xvs-gnc), 26/26 Kani Proofs, FFI/WASM & Full Pytest
     runs-on: ubuntu-latest
     env:
       OMP_NUM_THREADS: "1"
@@ -71,29 +75,35 @@ jobs:
       - name: Verify cargo-deny license & supply-chain policy
         run: cargo deny --manifest-path xvs-core/Cargo.toml check
 
-      - name: Bare-metal no_std check across all 5 crates (ARM Cortex-M7F thumbv7em-none-eabi)
+      - name: Bare-metal no_std check across all 7 crates (ARM Cortex-M7F thumbv7em-none-eabi)
         run: |
           cargo check --manifest-path xvs-core/Cargo.toml --target thumbv7em-none-eabi -p xvs-rta-core -p xvs-math-core
           cargo check --manifest-path xvs-active-range/Cargo.toml --target thumbv7em-none-eabi --lib
           cargo check --manifest-path xvs-odd-vlm/Cargo.toml --target thumbv7em-none-eabi
           cargo check --manifest-path xvs-os-hal/Cargo.toml --target thumbv7em-none-eabi
           cargo check --manifest-path xvs-multiship-coord/Cargo.toml --target thumbv7em-none-eabi --lib
+          cargo check --manifest-path xvs-mavlink/Cargo.toml --no-default-features --target thumbv7em-none-eabi --locked
+          cargo check --manifest-path xvs-gnc/Cargo.toml --no-default-features --target thumbv7em-none-eabi --locked
 
-      - name: Clippy strict (-D warnings) across all 5 crates
+      - name: Clippy strict (-D warnings) across all 7 crates
         run: |
           cargo clippy --manifest-path xvs-core/Cargo.toml --workspace --all-targets -- -D warnings
           cargo clippy --manifest-path xvs-active-range/Cargo.toml --all-targets -- -D warnings -A clippy::new_without_default -A clippy::manual_is_multiple_of
           cargo clippy --manifest-path xvs-odd-vlm/Cargo.toml --all-targets -- -D warnings -A clippy::assertions_on_constants
           cargo clippy --manifest-path xvs-os-hal/Cargo.toml --all-targets -- -D warnings
           cargo clippy --manifest-path xvs-multiship-coord/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path xvs-mavlink/Cargo.toml --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path xvs-gnc/Cargo.toml --all-targets --locked -- -D warnings
 
-      - name: Run unit & proptest suites across all 5 Rust crates
+      - name: Run unit & proptest suites across all 7 Rust crates
         run: |
           cargo test --manifest-path xvs-core/Cargo.toml --workspace --release
           cargo test --manifest-path xvs-active-range/Cargo.toml --release
           cargo test --manifest-path xvs-odd-vlm/Cargo.toml --release
           cargo test --manifest-path xvs-os-hal/Cargo.toml --release
           cargo test --manifest-path xvs-multiship-coord/Cargo.toml --release
+          cargo test --manifest-path xvs-mavlink/Cargo.toml --locked
+          cargo test --manifest-path xvs-gnc/Cargo.toml --locked
 
       - name: Run all 26/26 Kani formal CBMC proof harnesses across all 5 Rust crates
         run: |
@@ -134,17 +144,19 @@ jobs:
         with:
           components: clippy
 
-      - name: Audit docker/edge-infer Cargo.lock for 5D002 (zero TLS/AES) and lint with clippy (-D warnings)
+      - name: Audit Cargo.lock files for 5D002 (zero TLS/AES) and lint with clippy (-D warnings)
         run: |
-          ! grep -iE '^name = "(rustls|openssl|native-tls|aes|chacha|quinn|ring|aws-lc|hyper-tls|hyper-rustls|ureq)"' docker/edge-infer/Cargo.lock
+          ! grep -iE '^name = "(rustls|openssl|native-tls|aes|chacha|quinn|ring|aws-lc|hyper-tls|hyper-rustls|ureq)"' docker/edge-infer/Cargo.lock xvs-mavlink/Cargo.lock xvs-gnc/Cargo.lock
           cargo clippy --manifest-path docker/edge-infer/Cargo.toml --all-targets --locked -- -D warnings
 
       - name: Run locked unit tests for openxvs-edge-infer
         run: cargo test --manifest-path docker/edge-infer/Cargo.toml --locked
 
-      - name: Build release openxvs-edge-infer and verify mission tape --replay (if present)
+      - name: Build release openxvs-edge-infer, run --mavlink-selftest & verify mission tape --replay (if present)
         run: |
           cargo build --manifest-path docker/edge-infer/Cargo.toml --release --locked --features non_flight_sim_only
+          docker/edge-infer/target/release/openxvs-edge-infer --mavlink-selftest | tee /tmp/edge_mavlink_selftest_ci.json
+          grep -q '"status": "PASS"' /tmp/edge_mavlink_selftest_ci.json
           TAPE_PATH=""
           if [ -f samples/mission_flight_tape.ndjson ]; then
             TAPE_PATH="samples/mission_flight_tape.ndjson"
